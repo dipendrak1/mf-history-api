@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
-from time import monotonic
+from time import monotonic, time
 
 from fastapi import FastAPI, HTTPException, Response
 
@@ -14,8 +14,8 @@ from fastapi import FastAPI, HTTPException, Response
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"
 YAHOO_NIFTY50_URL = (
     "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI"
-    "?range=5y&interval=1d"
 )
+NIFTY50_PERIOD_START = 1735516800
 NIFTY50_CACHE_KEY = "nifty-50"
 CACHE_TTL_SECONDS = 15 * 60
 
@@ -74,21 +74,30 @@ def fetch_mfapi(scheme_code: str) -> list[dict[str, str]]:
 
 
 def fetch_nifty50() -> list[tuple[date, str]]:
+    url = (
+        f"{YAHOO_NIFTY50_URL}?period1={NIFTY50_PERIOD_START}"
+        f"&period2={int(time())}&interval=1d"
+    )
     request = urllib.request.Request(
-        YAHOO_NIFTY50_URL,
+        url,
         headers={"Accept": "application/json", "User-Agent": "mf-history-api"},
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with urllib.request.urlopen(request, timeout=30) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (
-        urllib.error.URLError,
-        TimeoutError,
-        json.JSONDecodeError,
-        UnicodeDecodeError,
-    ) as exc:
-        raise UpstreamError("Yahoo Finance is unavailable") from exc
+    except urllib.error.HTTPError as exc:
+        raise UpstreamError(
+            f"Yahoo Finance returned HTTP {exc.code}"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise UpstreamError(
+            f"Yahoo Finance connection failed: {exc.reason}"
+        ) from exc
+    except TimeoutError as exc:
+        raise UpstreamError("Yahoo Finance request timed out") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise UpstreamError("Yahoo Finance returned invalid JSON") from exc
 
     if not isinstance(payload, dict):
         raise UpstreamError("Yahoo Finance returned an invalid chart response")
