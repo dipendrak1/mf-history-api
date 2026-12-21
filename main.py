@@ -95,12 +95,16 @@ def format_change(current: str, previous: str) -> str:
     current_nav = Decimal(current)
     previous_nav = Decimal(previous)
     if previous_nav == 0:
-        return "0.00"
+        return "0.00%"
 
     change = ((current_nav - previous_nav) / previous_nav) * Decimal("100")
+    return format_percentage(change)
+
+
+def format_percentage(change: Decimal) -> str:
     change = change.quantize(Decimal("0.01"))
     if change == 0:
-        return "0.00%"
+        change = Decimal("0.00")
     return f"{change}%"
 
 
@@ -131,22 +135,60 @@ def build_sheet(
     predecessor_index = first_index - 1
     selected = parsed[first_index:]
 
+    if latest_date.month == 1:
+        previous_month_year = latest_date.year - 1
+        previous_month = 12
+    else:
+        previous_month_year = latest_date.year
+        previous_month = latest_date.month - 1
+
+    previous_month_nav = next(
+        (
+            nav
+            for nav_date, nav in reversed(parsed)
+            if nav_date.year == previous_month_year
+            and nav_date.month == previous_month
+        ),
+        None,
+    )
+    monthly_change = ""
+    if previous_month_nav is not None:
+        current_nav = Decimal(parsed[-1][1])
+        if current_nav == 0:
+            raise ValueError("Latest NAV is zero; cannot calculate monthly change")
+        monthly_change = format_percentage(
+            ((current_nav - Decimal(previous_month_nav)) / current_nav)
+            * Decimal("100")
+        )
+
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
-    writer.writerow(["date", "nav", "change from last day nav"])
+    writer.writerow(
+        [
+            "date",
+            "nav",
+            "change from last day nav",
+            "change from last month",
+        ]
+    )
 
     previous_nav: str | None = None
     if predecessor_index >= 0:
         previous_nav = parsed[predecessor_index][1]
 
-    for nav_date, nav in selected:
+    for index, (nav_date, nav) in enumerate(selected):
         change = (
             format_change(nav, previous_nav)
             if previous_nav is not None
             else ""
         )
         writer.writerow(
-            [nav_date.strftime("%d-%b-%Y"), nav, change]
+            [
+                nav_date.strftime("%d-%b-%Y"),
+                nav,
+                change,
+                monthly_change if index == len(selected) - 1 else "",
+            ]
         )
         previous_nav = nav
 

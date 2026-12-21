@@ -20,6 +20,8 @@ def test_build_sheet_returns_latest_two_years_and_prior_change():
     observations = [
         {"date": "21-12-2026", "nav": "110.5000"},
         {"date": "20-12-2026", "nav": "108.5000"},
+        {"date": "30-11-2026", "nav": "107.0000"},
+        {"date": "27-11-2026", "nav": "106.0000"},
         {"date": "31-12-2024", "nav": "100.0000"},
         {"date": "21-12-2024", "nav": "99.5000"},
         {"date": "20-12-2024", "nav": "98.0000"},
@@ -27,11 +29,14 @@ def test_build_sheet_returns_latest_two_years_and_prior_change():
 
     sheet = build_sheet(observations).decode("utf-8")
 
-    assert sheet.splitlines()[0] == "date,nav,change from last day nav"
-    assert "21-Dec-2024,99.5000,1.53%" in sheet
-    assert "31-Dec-2024,100.0000,0.50%" in sheet
-    assert "20-Dec-2026,108.5000,8.50%" in sheet
-    assert "21-Dec-2026,110.5000,1.84%" in sheet
+    lines = sheet.splitlines()
+    assert lines[0] == (
+        "date,nav,change from last day nav,change from last month"
+    )
+    assert "21-Dec-2024,99.5000,1.53%," in sheet
+    assert "31-Dec-2024,100.0000,0.50%," in sheet
+    assert "20-Dec-2026,108.5000,1.40%," in sheet
+    assert "21-Dec-2026,110.5000,1.84%,3.17%" in sheet
     assert "20-Dec-2024,98.0000" not in sheet
 
 
@@ -42,8 +47,20 @@ def test_first_displayed_row_uses_previous_available_observation():
         {"date": "01-01-2024", "nav": "50.0000"},
     ]).decode("utf-8")
 
-    assert "09-Jan-2025,100.0000,100.00%" in sheet
-    assert "10-Jan-2025,101.2500,1.25%" in sheet
+    assert "09-Jan-2025,100.0000,100.00%," in sheet
+    assert "10-Jan-2025,101.2500,1.25%," in sheet
+
+
+def test_monthly_change_uses_previous_month_end_across_year_boundary():
+    sheet = build_sheet([
+        {"date": "02-01-2026", "nav": "110.0000"},
+        {"date": "01-01-2026", "nav": "109.0000"},
+        {"date": "31-12-2025", "nav": "100.0000"},
+        {"date": "30-12-2025", "nav": "99.0000"},
+    ]).decode("utf-8")
+
+    assert "01-Jan-2026,109.0000,9.00%," in sheet
+    assert "02-Jan-2026,110.0000,0.92%,9.09%" in sheet
 
 
 def test_invalid_scheme_code_is_rejected():

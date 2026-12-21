@@ -11,10 +11,10 @@ GET /mutual-fund/{scheme_code}/sheet
 The CSV header is:
 
 ```text
-date,nav,change from last day nav
+date,nav,change from last day nav,change from last month
 ```
 
-Dates use `dd-Mon-yyyy` format. NAV precision is preserved and daily percentage changes use two decimal places. Results are ordered oldest to newest and successful responses are cached for 15 minutes in memory.
+Dates use `dd-Mon-yyyy` format. NAV precision is preserved and daily percentage changes use two decimal places. The monthly change column is populated only on the latest row, using `(latest NAV - latest NAV from the previous calendar month) / latest NAV`; it is blank on earlier rows. Results are ordered oldest to newest and successful responses are cached for 15 minutes in memory.
 
 ## Local setup
 
