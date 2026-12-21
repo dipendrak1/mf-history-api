@@ -1,11 +1,16 @@
+import json
+from datetime import date, datetime, timezone
+
 from fastapi.testclient import TestClient
 import pytest
 
 from main import (
     SchemeNotFoundError,
     UpstreamError,
+    build_nifty50_sheet,
     build_sheet,
     clear_cache,
+    fetch_nifty50,
 )
 
 
@@ -63,6 +68,103 @@ def test_monthly_change_uses_previous_month_end_across_year_boundary():
 
     assert "01-Jan-2026,109.0000,9.00%," in sheet
     assert "02-Jan-2026,110.0000,0.92%,9.09%" in sheet
+
+
+def test_nifty50_sheet_formats_close_changes_and_monthly_value():
+    sheet = build_nifty50_sheet([
+        (date(2025, 2, 28), "202.00"),
+        (date(2025, 1, 31), "201.50"),
+        (date(2025, 1, 30), "201.00"),
+        (date(2025, 1, 2), "201.00"),
+        (date(2024, 12, 31), "199.00"),
+        (date(2025, 1, 1), "200.00"),
+    ]).decode("utf-8")
+
+    lines = sheet.splitlines()
+    assert lines[0] == (
+        "date,close,change from last day close,change from last month"
+    )
+    assert "01-Jan-2025,200.00,0.50%," in sheet
+    assert "30-Jan-2025,201.00,0.00%," in sheet
+    assert "31-Jan-2025,201.50,0.25%," in sheet
+    assert "28-Feb-2025,202.00,0.25%,0.25%" in sheet
+    assert "31-Dec-2024" not in sheet
+
+
+def test_fetch_nifty50_parses_chart_closes(monkeypatch):
+    timestamp = int(
+        datetime(2025, 1, 2, 10, tzinfo=timezone.utc).timestamp()
+    )
+    payload = {
+        "chart": {
+            "result": [{
+                "timestamp": [timestamp, timestamp + 86_400],
+                "indicators": {
+                    "quote": [{
+                        "close": [25900.599609375, None],
+                    }]
+                },
+            }],
+            "error": None,
+        }
+    }
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self):
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(
+        "main.urllib.request.urlopen",
+        lambda *_args, **_kwargs: FakeResponse(),
+    )
+
+    assert fetch_nifty50() == [(date(2025, 1, 2), "25900.60")]
+
+
+def test_nifty50_endpoint_returns_cached_csv(monkeypatch):
+    from main import app
+
+    calls = 0
+
+    def fetcher():
+        nonlocal calls
+        calls += 1
+        return [
+            (date(2024, 12, 31), "199.00"),
+            (date(2025, 1, 1), "200.00"),
+            (date(2025, 1, 31), "201.50"),
+            (date(2025, 2, 28), "202.00"),
+        ]
+
+    monkeypatch.setattr("main.fetch_nifty50", fetcher)
+    client = TestClient(app)
+
+    first = client.get("/nifty-50/sheet")
+    second = client.get("/nifty-50/sheet")
+
+    assert first.status_code == 200
+    assert first.headers["content-type"].startswith("text/csv")
+    assert "28-Feb-2025,202.00,0.25%,0.25%" in first.text
+    assert second.text == first.text
+    assert calls == 1
+
+
+def test_nifty50_upstream_failure_is_502(monkeypatch):
+    from main import app
+
+    def unavailable():
+        raise UpstreamError("Yahoo Finance is unavailable")
+
+    monkeypatch.setattr("main.fetch_nifty50", unavailable)
+    response = TestClient(app).get("/nifty-50/sheet")
+
+    assert response.status_code == 502
 
 
 def test_invalid_scheme_code_is_rejected():

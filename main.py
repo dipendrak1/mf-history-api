@@ -4,13 +4,19 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from time import monotonic
+
 from fastapi import FastAPI, HTTPException, Response
 
 
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"
+YAHOO_NIFTY50_URL = (
+    "https://query1.finance.yahoo.com/v8/finance/chart/%5ENSEI"
+    "?range=5y&interval=1d"
+)
+NIFTY50_CACHE_KEY = "nifty-50"
 CACHE_TTL_SECONDS = 15 * 60
 
 
@@ -67,9 +73,72 @@ def fetch_mfapi(scheme_code: str) -> list[dict[str, str]]:
     return data
 
 
-def parse_mfapi_date(value: str) -> date:
-    from datetime import datetime
+def fetch_nifty50() -> list[tuple[date, str]]:
+    request = urllib.request.Request(
+        YAHOO_NIFTY50_URL,
+        headers={"Accept": "application/json", "User-Agent": "mf-history-api"},
+    )
 
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+    ) as exc:
+        raise UpstreamError("Yahoo Finance is unavailable") from exc
+
+    if not isinstance(payload, dict):
+        raise UpstreamError("Yahoo Finance returned an invalid chart response")
+
+    chart = payload.get("chart")
+    if not isinstance(chart, dict) or chart.get("error") is not None:
+        raise UpstreamError("Yahoo Finance returned an invalid chart response")
+
+    results = chart.get("result")
+    if not isinstance(results, list) or not results:
+        raise UpstreamError("Yahoo Finance returned no NIFTY 50 history")
+
+    result = results[0]
+    if not isinstance(result, dict):
+        raise UpstreamError("Yahoo Finance returned invalid NIFTY 50 history")
+    timestamps = result.get("timestamp")
+    indicators = result.get("indicators")
+    quotes = indicators.get("quote") if isinstance(indicators, dict) else None
+    quote = quotes[0] if isinstance(quotes, list) and quotes else None
+    closes = quote.get("close") if isinstance(quote, dict) else None
+    if (
+        not isinstance(timestamps, list)
+        or not isinstance(closes, list)
+        or len(timestamps) != len(closes)
+    ):
+        raise UpstreamError("Yahoo Finance returned invalid NIFTY 50 history")
+
+    observations: list[tuple[date, str]] = []
+    try:
+        for timestamp, close in zip(timestamps, closes):
+            if close is None:
+                continue
+            close_value = Decimal(str(close))
+            if not close_value.is_finite():
+                raise InvalidOperation
+            close_value = close_value.quantize(Decimal("0.01"))
+            close_date = datetime.fromtimestamp(
+                int(timestamp), timezone.utc
+            ).date()
+            observations.append((close_date, f"{close_value:.2f}"))
+    except (InvalidOperation, OverflowError, OSError, TypeError, ValueError) as exc:
+        raise UpstreamError("Yahoo Finance returned invalid NIFTY 50 values") from exc
+
+    if not observations:
+        raise UpstreamError("Yahoo Finance returned no NIFTY 50 closing values")
+
+    return observations
+
+
+def parse_mfapi_date(value: str) -> date:
     return datetime.strptime(value, "%d-%m-%Y").date()
 
 
@@ -114,9 +183,25 @@ def build_sheet(
             raise ValueError("MFAPI returned invalid NAV history") from exc
         parsed.append((nav_date, nav))
 
-    parsed.sort(key=lambda item: item[0])
+    return _build_history_sheet(parsed, "nav", "change from last day nav")
+
+
+def build_nifty50_sheet(observations: list[tuple[date, str]]) -> bytes:
+    return _build_history_sheet(
+        observations,
+        "close",
+        "change from last day close",
+    )
+
+
+def _build_history_sheet(
+    observations: list[tuple[date, str]],
+    value_header: str,
+    daily_change_header: str,
+) -> bytes:
+    parsed = sorted(observations, key=lambda item: item[0])
     if not parsed:
-        raise ValueError("MFAPI returned no NAV history")
+        raise ValueError("No market history to format")
 
     latest_date = parsed[-1][0]
     cutoff = date(2025, 1, 1)
@@ -159,8 +244,8 @@ def build_sheet(
     writer.writerow(
         [
             "date",
-            "nav",
-            "change from last day nav",
+            value_header,
+            daily_change_header,
             "change from last month",
         ]
     )
@@ -191,6 +276,24 @@ def build_sheet(
 app = FastAPI(title="MF History API")
 
 
+def get_cached_sheet(cache_key: str) -> bytes | None:
+    now = monotonic()
+    with _cache_lock:
+        cached = _cache.get(cache_key)
+        if cached is None:
+            return None
+        expires_at, sheet = cached
+        if expires_at <= now:
+            del _cache[cache_key]
+            return None
+        return sheet
+
+
+def cache_sheet(cache_key: str, sheet: bytes) -> None:
+    with _cache_lock:
+        _cache[cache_key] = (monotonic() + CACHE_TTL_SECONDS, sheet)
+
+
 @app.get("/mutual-fund/{scheme_code}/sheet")
 def get_mutual_fund_sheet(
     scheme_code: str,
@@ -198,17 +301,9 @@ def get_mutual_fund_sheet(
     if not scheme_code.isdigit() or int(scheme_code) <= 0:
         raise HTTPException(status_code=400, detail="Invalid scheme code")
 
-    now = monotonic()
-    with _cache_lock:
-        cached = _cache.get(scheme_code)
-        if cached is not None:
-            expires_at, sheet = cached
-            if expires_at > now:
-                return Response(
-                    content=sheet,
-                    media_type="text/csv",
-                )
-            del _cache[scheme_code]
+    cached = get_cached_sheet(scheme_code)
+    if cached is not None:
+        return Response(content=cached, media_type="text/csv")
 
     try:
         observations = fetch_mfapi(scheme_code)
@@ -220,7 +315,24 @@ def get_mutual_fund_sheet(
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    with _cache_lock:
-        _cache[scheme_code] = (monotonic() + CACHE_TTL_SECONDS, sheet)
+    cache_sheet(scheme_code, sheet)
 
+    return Response(content=sheet, media_type="text/csv")
+
+
+@app.get("/nifty-50/sheet")
+def get_nifty50_sheet() -> Response:
+    cached = get_cached_sheet(NIFTY50_CACHE_KEY)
+    if cached is not None:
+        return Response(content=cached, media_type="text/csv")
+
+    try:
+        observations = fetch_nifty50()
+        sheet = build_nifty50_sheet(observations)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    cache_sheet(NIFTY50_CACHE_KEY, sheet)
     return Response(content=sheet, media_type="text/csv")
