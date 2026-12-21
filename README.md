@@ -1,6 +1,6 @@
 # MF History API
 
-A FastAPI service that exposes two years of mutual-fund NAV history from [MFAPI](https://api.mfapi.in/) as CSV.
+A FastAPI service that exposes mutual-fund NAV history from January 1, 2025 onward using [MFAPI](https://api.mfapi.in/).
 
 ## Endpoint
 
@@ -14,7 +14,7 @@ The CSV header is:
 date,nav,change from last day nav,change from last month
 ```
 
-Dates use `dd-Mon-yyyy` format. NAV precision is preserved and daily percentage changes use two decimal places. The monthly change column is populated only on the latest row, using `(latest NAV - latest NAV from the previous calendar month) / latest NAV`; it is blank on earlier rows. Results are ordered oldest to newest and successful responses are cached for 15 minutes in memory.
+Dates use `dd-Mon-yyyy` format. NAV precision is preserved and daily percentage changes use two decimal places. The service includes available NAV observations from January 1, 2025 onward; the preceding observation is used to calculate the first displayed row's daily change when needed. The monthly change column is populated only on the latest row, using `(latest NAV - latest NAV from the previous calendar month) / latest NAV`; it is blank on earlier rows. Results are ordered oldest to newest and successful responses are cached for 15 minutes in memory.
 
 ## Local setup
 

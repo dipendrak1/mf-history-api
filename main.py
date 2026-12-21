@@ -73,13 +73,6 @@ def parse_mfapi_date(value: str) -> date:
     return datetime.strptime(value, "%d-%m-%Y").date()
 
 
-def subtract_two_years(value: date) -> date:
-    try:
-        return value.replace(year=value.year - 2)
-    except ValueError:
-        return value.replace(year=value.year - 2, day=28)
-
-
 def format_nav(value: str) -> str:
     cleaned = value.strip()
     try:
@@ -126,7 +119,7 @@ def build_sheet(
         raise ValueError("MFAPI returned no NAV history")
 
     latest_date = parsed[-1][0]
-    cutoff = subtract_two_years(latest_date)
+    cutoff = date(2025, 1, 1)
     first_index = next(
         (index for index, (nav_date, _) in enumerate(parsed) if nav_date >= cutoff),
         len(parsed),

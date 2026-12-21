@@ -16,13 +16,14 @@ def reset_cache():
     clear_cache()
 
 
-def test_build_sheet_returns_latest_two_years_and_prior_change():
+def test_build_sheet_starts_on_2025_and_uses_prior_nav_for_first_change():
     observations = [
         {"date": "21-12-2026", "nav": "110.5000"},
         {"date": "20-12-2026", "nav": "108.5000"},
         {"date": "30-11-2026", "nav": "107.0000"},
         {"date": "27-11-2026", "nav": "106.0000"},
         {"date": "31-12-2024", "nav": "100.0000"},
+        {"date": "01-01-2025", "nav": "100.5000"},
         {"date": "21-12-2024", "nav": "99.5000"},
         {"date": "20-12-2024", "nav": "98.0000"},
     ]
@@ -33,8 +34,9 @@ def test_build_sheet_returns_latest_two_years_and_prior_change():
     assert lines[0] == (
         "date,nav,change from last day nav,change from last month"
     )
-    assert "21-Dec-2024,99.5000,1.53%," in sheet
-    assert "31-Dec-2024,100.0000,0.50%," in sheet
+    assert "01-Jan-2025,100.5000,0.50%," in sheet
+    assert "21-Dec-2024,99.5000" not in sheet
+    assert "31-Dec-2024,100.0000" not in sheet
     assert "20-Dec-2026,108.5000,1.40%," in sheet
     assert "21-Dec-2026,110.5000,1.84%,3.17%" in sheet
     assert "20-Dec-2024,98.0000" not in sheet
