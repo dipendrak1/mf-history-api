@@ -1,0 +1,106 @@
+from fastapi.testclient import TestClient
+import pytest
+
+from main import (
+    SchemeNotFoundError,
+    UpstreamError,
+    build_sheet,
+    clear_cache,
+)
+
+
+@pytest.fixture(autouse=True)
+def reset_cache():
+    clear_cache()
+    yield
+    clear_cache()
+
+
+def test_build_sheet_returns_latest_two_years_and_prior_change():
+    observations = [
+        {"date": "21-12-2026", "nav": "110.5000"},
+        {"date": "20-12-2026", "nav": "108.5000"},
+        {"date": "31-12-2024", "nav": "100.0000"},
+        {"date": "21-12-2024", "nav": "99.5000"},
+        {"date": "20-12-2024", "nav": "98.0000"},
+    ]
+
+    sheet = build_sheet(observations).decode("utf-8")
+
+    assert sheet.splitlines()[0] == "date,nav,change from last day nav"
+    assert "21-Dec-2024,99.5000,1.53" in sheet
+    assert "31-Dec-2024,100.0000,0.50" in sheet
+    assert "20-Dec-2026,108.5000,8.50" in sheet
+    assert "21-Dec-2026,110.5000,1.84" in sheet
+    assert "20-Dec-2024,98.0000" not in sheet
+
+
+def test_first_displayed_row_uses_previous_available_observation():
+    sheet = build_sheet([
+        {"date": "10-01-2025", "nav": "101.2500"},
+        {"date": "09-01-2025", "nav": "100.0000"},
+        {"date": "01-01-2024", "nav": "50.0000"},
+    ]).decode("utf-8")
+
+    assert "09-Jan-2025,100.0000,100.00" in sheet
+    assert "10-Jan-2025,101.2500,1.25" in sheet
+
+
+def test_invalid_scheme_code_is_rejected():
+    from main import app
+
+    client = TestClient(app)
+    response = client.get("/mutual-fund/not-a-code/sheet")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid scheme code"
+
+
+def test_invalid_scheme_from_upstream_is_404(monkeypatch):
+    from main import app
+
+    def missing(_scheme_code):
+        raise SchemeNotFoundError("No mutual fund scheme found")
+
+    monkeypatch.setattr("main.fetch_mfapi", missing)
+    client = TestClient(app)
+    response = client.get("/mutual-fund/999999/sheet")
+
+    assert response.status_code == 404
+
+
+def test_upstream_failure_is_502(monkeypatch):
+    from main import app
+
+    def unavailable(_scheme_code):
+        raise UpstreamError("MFAPI is unavailable")
+
+    monkeypatch.setattr("main.fetch_mfapi", unavailable)
+    client = TestClient(app)
+    response = client.get("/mutual-fund/100000/sheet")
+
+    assert response.status_code == 502
+
+
+def test_success_is_cached(monkeypatch):
+    from main import app
+
+    calls = 0
+
+    def fetcher(_scheme_code):
+        nonlocal calls
+        calls += 1
+        return [
+            {"date": "21-12-2026", "nav": "110.5000"},
+            {"date": "20-12-2026", "nav": "108.5000"},
+        ]
+
+    monkeypatch.setattr("main.fetch_mfapi", fetcher)
+    client = TestClient(app)
+
+    first = client.get("/mutual-fund/100000/sheet")
+    second = client.get("/mutual-fund/100000/sheet")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert calls == 1
