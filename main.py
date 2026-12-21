@@ -100,8 +100,8 @@ def format_change(current: str, previous: str) -> str:
     change = ((current_nav - previous_nav) / previous_nav) * Decimal("100")
     change = change.quantize(Decimal("0.01"))
     if change == 0:
-        return "0.00"
-    return str(change)
+        return "0.00%"
+    return f"{change}%"
 
 
 def build_sheet(

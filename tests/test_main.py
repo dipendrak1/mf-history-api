@@ -28,10 +28,10 @@ def test_build_sheet_returns_latest_two_years_and_prior_change():
     sheet = build_sheet(observations).decode("utf-8")
 
     assert sheet.splitlines()[0] == "date,nav,change from last day nav"
-    assert "21-Dec-2024,99.5000,1.53" in sheet
-    assert "31-Dec-2024,100.0000,0.50" in sheet
-    assert "20-Dec-2026,108.5000,8.50" in sheet
-    assert "21-Dec-2026,110.5000,1.84" in sheet
+    assert "21-Dec-2024,99.5000,1.53%" in sheet
+    assert "31-Dec-2024,100.0000,0.50%" in sheet
+    assert "20-Dec-2026,108.5000,8.50%" in sheet
+    assert "21-Dec-2026,110.5000,1.84%" in sheet
     assert "20-Dec-2024,98.0000" not in sheet
 
 
@@ -42,8 +42,8 @@ def test_first_displayed_row_uses_previous_available_observation():
         {"date": "01-01-2024", "nav": "50.0000"},
     ]).decode("utf-8")
 
-    assert "09-Jan-2025,100.0000,100.00" in sheet
-    assert "10-Jan-2025,101.2500,1.25" in sheet
+    assert "09-Jan-2025,100.0000,100.00%" in sheet
+    assert "10-Jan-2025,101.2500,1.25%" in sheet
 
 
 def test_invalid_scheme_code_is_rejected():
