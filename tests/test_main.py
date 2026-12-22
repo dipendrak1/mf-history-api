@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -51,6 +53,21 @@ def test_first_displayed_row_uses_previous_available_observation():
 
     assert "09-Jan-2025,100.0000,100.00%," in sheet
     assert "10-Jan-2025,101.2500,1.25%," in sheet
+
+
+def test_custom_start_date_filters_rows_but_uses_prior_nav_for_daily_change():
+    sheet = build_sheet(
+        [
+            {"date": "03-01-2025", "nav": "102.0000"},
+            {"date": "02-01-2025", "nav": "101.0000"},
+            {"date": "01-01-2025", "nav": "100.0000"},
+        ],
+        start_date=date(2025, 1, 2),
+    ).decode("utf-8")
+
+    assert "01-Jan-2025" not in sheet
+    assert "02-Jan-2025,101.0000,1.00%," in sheet
+    assert "03-Jan-2025,102.0000,0.99%," in sheet
 
 
 def test_monthly_change_uses_previous_month_end_across_year_boundary():
@@ -123,3 +140,44 @@ def test_success_is_cached(monkeypatch):
     assert first.status_code == 200
     assert second.status_code == 200
     assert calls == 1
+
+
+def test_custom_start_date_is_a_separate_cache_entry(monkeypatch):
+    from main import app
+
+    calls = 0
+
+    def fetcher(_scheme_code):
+        nonlocal calls
+        calls += 1
+        return [
+            {"date": "03-01-2025", "nav": "102.0000"},
+            {"date": "02-01-2025", "nav": "101.0000"},
+            {"date": "01-01-2025", "nav": "100.0000"},
+        ]
+
+    monkeypatch.setattr("main.fetch_mfapi", fetcher)
+    client = TestClient(app)
+
+    default_response = client.get("/mutual-fund/100000/sheet")
+    custom_response = client.get(
+        "/mutual-fund/100000/sheet?start_date=2025-01-02"
+    )
+
+    assert default_response.status_code == 200
+    assert "01-Jan-2025,100.0000" in default_response.text
+    assert custom_response.status_code == 200
+    assert "01-Jan-2025" not in custom_response.text
+    assert "02-Jan-2025,101.0000,1.00%," in custom_response.text
+    assert calls == 2
+
+
+def test_invalid_start_date_is_rejected():
+    from main import app
+
+    client = TestClient(app)
+    response = client.get(
+        "/mutual-fund/100000/sheet?start_date=not-a-date"
+    )
+
+    assert response.status_code == 422

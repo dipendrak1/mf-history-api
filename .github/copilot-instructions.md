@@ -11,11 +11,11 @@
 
 - `GET /mutual-fund/{scheme_code}/sheet` returns CSV.
 - Keep this exact header: `date,nav,change from last day nav,change from last month`.
-- Include available NAV observations from January 1, 2025 onward, oldest to newest. Use any earlier observation only to calculate the first displayed row's daily change; do not include that earlier observation in the CSV.
+- Include available NAV observations from the optional `start_date` query parameter onward, oldest to newest. Accept `start_date` in `YYYY-MM-DD` format and default it to January 1, 2025. Use any earlier observation only to calculate the first displayed row's daily change; do not include that earlier observation in the CSV.
 - Format dates as `dd-Mon-yyyy`, preserve NAV precision, and format daily percentage changes to two decimal places with a `%` suffix. Daily change compares each observation with the previous available NAV observation, not the previous calendar day.
 - Populate `change from last month` only on the latest row. Calculate it as `(latest NAV - latest available NAV observation in the previous calendar month) / latest NAV`, formatted as a percentage to two decimal places with `%`. Leave it blank if no observation exists for the previous calendar month.
 - Reject invalid scheme codes explicitly; return 404 for unknown schemes and 502 for MFAPI/upstream data failures.
-- Cache successful CSV responses per scheme code for 15 minutes.
+- Cache successful CSV responses per scheme code and `start_date` for 15 minutes.
 - Google Sheets may parse values ending in `%` as numeric percentages and display their fractional representation if the cell is not formatted as Percent. This is a sheet-formatting issue, not a reason to change the API's percentage output.
 
 ## Development workflow

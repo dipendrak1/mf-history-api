@@ -22,7 +22,7 @@ class UpstreamError(Exception):
     pass
 
 
-_cache: dict[str, tuple[float, bytes]] = {}
+_cache: dict[tuple[str, date], tuple[float, bytes]] = {}
 _cache_lock = threading.Lock()
 
 
@@ -104,6 +104,7 @@ def format_percentage(change: Decimal) -> str:
 def build_sheet(
     observations: list[dict[str, str]],
     today: date | None = None,
+    start_date: date = date(2025, 1, 1),
 ) -> bytes:
     parsed: list[tuple[date, str]] = []
     for observation in observations:
@@ -119,9 +120,12 @@ def build_sheet(
         raise ValueError("MFAPI returned no NAV history")
 
     latest_date = parsed[-1][0]
-    cutoff = date(2025, 1, 1)
     first_index = next(
-        (index for index, (nav_date, _) in enumerate(parsed) if nav_date >= cutoff),
+        (
+            index
+            for index, (nav_date, _) in enumerate(parsed)
+            if nav_date >= start_date
+        ),
         len(parsed),
     )
 
@@ -194,13 +198,15 @@ app = FastAPI(title="MF History API")
 @app.get("/mutual-fund/{scheme_code}/sheet")
 def get_mutual_fund_sheet(
     scheme_code: str,
+    start_date: date = date(2025, 1, 1),
 ) -> Response:
     if not scheme_code.isdigit() or int(scheme_code) <= 0:
         raise HTTPException(status_code=400, detail="Invalid scheme code")
 
+    cache_key = (scheme_code, start_date)
     now = monotonic()
     with _cache_lock:
-        cached = _cache.get(scheme_code)
+        cached = _cache.get(cache_key)
         if cached is not None:
             expires_at, sheet = cached
             if expires_at > now:
@@ -212,7 +218,7 @@ def get_mutual_fund_sheet(
 
     try:
         observations = fetch_mfapi(scheme_code)
-        sheet = build_sheet(observations)
+        sheet = build_sheet(observations, start_date=start_date)
     except SchemeNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except UpstreamError as exc:
@@ -221,6 +227,6 @@ def get_mutual_fund_sheet(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     with _cache_lock:
-        _cache[scheme_code] = (monotonic() + CACHE_TTL_SECONDS, sheet)
+        _cache[cache_key] = (monotonic() + CACHE_TTL_SECONDS, sheet)
 
     return Response(content=sheet, media_type="text/csv")
